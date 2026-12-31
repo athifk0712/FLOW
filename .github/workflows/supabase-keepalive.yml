@@ -1,0 +1,34 @@
+# Keeps the free-tier Supabase project from auto-pausing (it pauses after ~7 days without activity).
+# Every 3 days it makes one small read through the REST API, which reaches the database.
+# The anon role sees no rows because of RLS, but the request still counts as activity.
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: "17 2 */3 * *" # 02:17 UTC (09:17 WIB) every 3 days
+  workflow_dispatch: # allows a manual run from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          set -eu
+          for attempt in 1 2 3; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 \
+              -H "apikey: $SUPABASE_KEY" \
+              "$SUPABASE_URL/rest/v1/categories?select=id&limit=1" || echo 000)
+            echo "Attempt $attempt: HTTP $code"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 20
+          done
+          echo "::error::Supabase did not respond with 200 — the project may be paused. Restore it in the Supabase dashboard."
+          exit 1
